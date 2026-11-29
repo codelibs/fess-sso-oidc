@@ -16,7 +16,11 @@
 package org.codelibs.fess.sso.oic;
 
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -32,6 +36,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
+
+import javax.net.ssl.SSLException;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -1185,10 +1191,17 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      *         document cannot be read; the message says why and does not repeat the URL, which may carry credentials
      */
     protected String fetchJwks(final String url) {
+        final GenericUrl jwksUrl;
         try {
             requireSecureUrl(url, OIC_JWKS_URI);
+            jwksUrl = toGenericUrl(url, OIC_JWKS_URI);
+        } catch (final IllegalArgumentException e) {
+            // The message names the setting and the rule it breaks, never the URL.
+            throw new IllegalStateException(e.getMessage() + ", so the JWKS document is not fetched.");
+        }
+        try {
             final HttpRequest request = httpTransport.createRequestFactory()
-                    .buildGetRequest(toGenericUrl(url, OIC_JWKS_URI))
+                    .buildGetRequest(jwksUrl)
                     .setFollowRedirects(false)
                     .setConnectTimeout(JWKS_TIMEOUT_MILLIS)
                     .setReadTimeout(JWKS_TIMEOUT_MILLIS)
@@ -1202,8 +1215,37 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
         } catch (final HttpResponseException e) {
             throw new IllegalStateException("The JWKS endpoint answered HTTP " + e.getStatusCode() + ".");
         } catch (final IOException | IllegalArgumentException e) {
-            throw new IllegalStateException("The JWKS document could not be read: " + e.getClass().getSimpleName());
+            throw new IllegalStateException(
+                    "The JWKS document could not be fetched from " + OIC_JWKS_URI + ": " + describeFetchFailure(e) + ".");
         }
+    }
+
+    /**
+     * Says in a few words why a request to the provider failed. The message of the exception is not used: the one of
+     * a {@link java.io.FileNotFoundException} or of an HTTP error of {@code HttpURLConnection} is the URL, which may
+     * carry credentials, so only the kind of the failure and the simple name of its class are given.
+     *
+     * @param e the failure
+     * @return the reason, which holds nothing of the URL
+     */
+    protected static String describeFetchFailure(final Exception e) {
+        final String reason;
+        if (e instanceof UnknownHostException) {
+            reason = "the host name could not be resolved";
+        } else if (e instanceof SocketTimeoutException) {
+            reason = "the connection or the response timed out";
+        } else if (e instanceof ConnectException) {
+            reason = "the connection was refused or could not be made";
+        } else if (e instanceof NoRouteToHostException) {
+            reason = "there is no route to the host";
+        } else if (e instanceof SSLException) {
+            reason = "the TLS connection could not be established";
+        } else if (e instanceof IllegalArgumentException) {
+            reason = "the request could not be made";
+        } else {
+            reason = "the connection failed";
+        }
+        return reason + " (" + e.getClass().getSimpleName() + ")";
     }
 
     @Override

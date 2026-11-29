@@ -79,6 +79,12 @@ public class JwksKeySource {
 
     private long attemptedAt;
 
+    /** The URI of the last fetch, or null before the first. */
+    private String attemptedUri;
+
+    /** Why the last fetch failed, or null if it did not. */
+    private String lastFailure;
+
     /**
      * Creates the source.
      *
@@ -102,15 +108,27 @@ public class JwksKeySource {
      * @param keyType the key type the algorithm of the token needs, {@code RSA} or {@code EC}
      * @return the keys that may have signed the token: the key with the {@code kid}; or, for a token without
      *         {@code kid}, every key of the type that has none
-     * @throws IllegalStateException if the document cannot be read or holds no such key
+     * @throws IllegalStateException if the document cannot be read or holds no such key; until the document can be
+     *         fetched again, a failed fetch is reported with the reason of that failure. A changed URI is fetched at once.
      */
     public synchronized List<PublicKey> find(final String kid, final String keyType) {
         final long now = clock.getAsLong();
         List<PublicKey> found = lookup(kid, keyType);
         final boolean stale = now - fetchedAt >= MAX_AGE_MILLIS;
-        if ((found.isEmpty() || stale) && now - attemptedAt >= MIN_FETCH_INTERVAL_MILLIS) {
+        final String url = uri.get();
+        // The URI is a setting, not a value of the request, so a new one is worth asking at once: the interval and the
+        // reason of the last failure are those of the old one.
+        final boolean uriChanged = attemptedUri != null && !attemptedUri.equals(url);
+        if ((found.isEmpty() || stale) && (uriChanged || now - attemptedAt >= MIN_FETCH_INTERVAL_MILLIS)) {
             attemptedAt = now;
-            refresh();
+            attemptedUri = url;
+            try {
+                refresh(url);
+            } catch (final IllegalStateException e) {
+                lastFailure = e.getMessage();
+                throw e;
+            }
+            lastFailure = null;
             fetchedAt = now;
             found = lookup(kid, keyType);
         } else if (stale) {
@@ -120,6 +138,10 @@ public class JwksKeySource {
             found = List.of();
         }
         if (found.isEmpty()) {
+            if (lastFailure != null) {
+                // Too soon to fetch again after a failed fetch: the reason of that failure is still the reason.
+                throw new IllegalStateException(lastFailure);
+            }
             throw new IllegalStateException("The JWKS document has no usable " + keyType + " key for the kid of the token.");
         }
         return found;
@@ -138,8 +160,7 @@ public class JwksKeySource {
     }
 
     @SuppressWarnings("unchecked")
-    private void refresh() {
-        final String url = uri.get();
+    private void refresh(final String url) {
         if (StringUtil.isBlank(url)) {
             throw new IllegalStateException("The JWKS URI is not set.");
         }
