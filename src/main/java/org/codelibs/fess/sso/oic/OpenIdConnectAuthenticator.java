@@ -190,8 +190,14 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
     /** The longest request value written to the log as is; a longer one is cut. */
     protected static final int MAX_LOGGED_LENGTH = 100;
 
-    /** Control characters, and the Unicode line and paragraph separators that {@code \p{Cntrl}} does not cover. */
-    private static final Pattern UNSAFE_LOG_CHARS = Pattern.compile("[\\p{Cntrl}\\u0085\\u2028\\u2029]");
+    /**
+     * Characters that must not be copied verbatim into a log message: the Unicode control characters ({@code Cc}, the
+     * C1 range and {@code U+0085} included; {@code \p{Cntrl}} would be ASCII-only), the line and paragraph separators a
+     * log viewer still renders as a new line, and the format characters ({@code Cf}: bidirectional overrides,
+     * zero-width characters, tag characters) that make a value read differently from what it is. The pattern matches
+     * code points, so a supplementary character is replaced whole.
+     */
+    private static final Pattern UNSAFE_LOG_CHARS = Pattern.compile("[\\p{Cc}\\p{Cf}\\u2028\\u2029]");
 
     /** A dotted-quad address in 127.0.0.0/8, each octet in decimal without leading zeros. */
     private static final Pattern LOOPBACK_IPV4 = Pattern.compile("127(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}");
@@ -330,7 +336,8 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
     /**
      * Makes a request parameter safe to embed in a log message. The callback endpoint is anonymous and the
      * application log is one event per line, so a line break in a logged value would let any caller start a
-     * log line of their own. Control characters are replaced by {@code ?} and a longer value is cut.
+     * log line of their own. Control, separator and format characters are replaced by {@code ?} and a longer value is
+     * cut.
      *
      * @param value the request parameter (may be null)
      * @return the value to log, or null if the value is null
@@ -346,12 +353,17 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
     /**
      * Finds the first character of a user name that a name must not contain.
      *
-     * <p>The email claim is the user name and the key of the permissions, so it is kept as the provider sent it or
-     * not used at all. A line break, a TAB or another control character in it would be copied into every log line
-     * and screen that shows the name. The characters refused are those of {@link Character#isISOControl(int)}
-     * (Unicode {@code Cc}) and the line and paragraph separators {@code U+2028} and {@code U+2029} ({@code Zl},
-     * {@code Zp}). Spaces inside the name, letters of any script and punctuation such as {@code @}, {@code +}
-     * and {@code '} are not touched.</p>
+     * <p>The email claim is the user name and the key of the permissions, so it is kept as the provider sent it or not
+     * used at all. A line break, a TAB or another control character in it would be copied into every log line and
+     * screen that shows the name, and a format character, which is invisible or reorders the text around it, would make
+     * the name read there as something other than what it is. The characters refused are those of
+     * {@link Character#isISOControl(int)} (Unicode {@code Cc}), the line and paragraph separators {@code U+2028} and
+     * {@code U+2029} ({@code Zl}, {@code Zp}) and the format characters ({@code Cf}) such as the bidirectional
+     * overrides and isolates, the zero-width space, {@code U+FEFF}, the soft hyphen and the tag characters. The
+     * zero-width non-joiner and joiner {@code U+200C} and {@code U+200D} are accepted: they are part of the spelling of
+     * words in scripts such as Persian and the Indic ones, and IDNA allows them in a name (RFC 5892, {@code CONTEXTJ}).
+     * The name is read by code point, so a supplementary character is judged whole. Spaces inside the name, letters of
+     * any script, combining marks and punctuation such as {@code @}, {@code +} and {@code '} are not touched.</p>
      *
      * @param name The name the provider sent.
      * @return A description of the first refused character that does not repeat the name, or null if there is none.
@@ -365,6 +377,11 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
             final int type = Character.getType(codePoint);
             if (Character.isISOControl(codePoint) || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
                 return String.format("the control character U+%04X at position %d of %d", codePoint, i, name.length());
+            }
+            // U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER are part of the spelling of words in scripts
+            // such as Persian and the Indic ones, and IDNA allows them in a name (RFC 5892, CONTEXTJ).
+            if (type == Character.FORMAT && codePoint != 0x200C && codePoint != 0x200D) {
+                return String.format("the format character U+%04X at position %d of %d", codePoint, i, name.length());
             }
             i += Character.charCount(codePoint);
         }

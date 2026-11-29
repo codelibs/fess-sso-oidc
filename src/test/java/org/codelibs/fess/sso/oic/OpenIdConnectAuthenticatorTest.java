@@ -603,7 +603,7 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
 
     private void assertSingleLine(final List<String> messages) {
         for (final String message : messages) {
-            assertFalse(message.matches("(?s).*[\\p{Cntrl}\\u0085\\u2028\\u2029].*"), "a line break reached the log: " + message);
+            assertFalse(message.matches("(?s).*[\\p{Cc}\\p{Cf}\\u2028\\u2029].*"), "a line break reached the log: " + message);
         }
     }
 
@@ -666,6 +666,15 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
         assertEquals("access_denied", OpenIdConnectAuthenticator.sanitizeForLog("access_denied"));
         assertEquals("a?b?c?d?e?f", OpenIdConnectAuthenticator.sanitizeForLog("a\nb\rc\u0085d\u2028e\u2029f"));
         assertEquals("\u65e5\u672c\u8a9e", OpenIdConnectAuthenticator.sanitizeForLog("\u65e5\u672c\u8a9e"));
+        // \p{Cntrl} would be ASCII-only, so the C1 controls have to be covered as well
+        assertEquals("a?b?c", OpenIdConnectAuthenticator.sanitizeForLog("a\u009bb\u0080c"));
+        // a format character makes the line read differently from what it is: U+202E reverses the text after
+        // it, and a tag character is invisible and outside the BMP, so it has to be replaced whole
+        assertEquals("alice?moc.elpmaxe", OpenIdConnectAuthenticator.sanitizeForLog("alice\u202Emoc.elpmaxe"));
+        assertEquals("alice?@example.com", OpenIdConnectAuthenticator.sanitizeForLog("alice\uDB40\uDC41@example.com"));
+        assertEquals("a?b?c", OpenIdConnectAuthenticator.sanitizeForLog("a\u200Bb\uFEFFc"));
+        // letters, combining marks and the no-break space are kept
+        assertEquals("jose\u0301 a\u00a0b", OpenIdConnectAuthenticator.sanitizeForLog("jose\u0301 a\u00a0b"));
     }
 
     // ===================================================================================
@@ -2037,14 +2046,19 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
     }
 
     private void assertEmailRefused(final String emailJson, final String code) {
+        assertEmailRefused(emailJson, "control", code);
+    }
+
+    private void assertEmailRefused(final String emailJson, final String kind, final String code) {
         final List<String> warnings = warningsOfCallbackWithEmail(emailJson, true);
 
         assertEquals(1, warnings.size(), String.valueOf(warnings));
         final String warning = warnings.get(0);
-        assertTrue(warning.startsWith("The email claim, which is the user id, contains the control character " + code + " at"), warning);
-        // the reason is named, the value is not repeated, and nothing in the line can break it
+        assertTrue(warning.startsWith("The email claim, which is the user id, contains the " + kind + " character " + code + " at"),
+                warning);
+        // the reason is named, the value is not repeated, and nothing in the line can break it or hide in it
         assertFalse(warning.contains("example.com"), warning);
-        assertFalse(warning.matches("(?s).*[\\p{Cntrl}\\u0085\\u2028\\u2029].*"), warning);
+        assertFalse(warning.matches("(?s).*[\\p{Cc}\\p{Cf}\\u2028\\u2029].*"), warning);
     }
 
     private void assertEmailKept(final String emailJson, final String expectedName) {
@@ -2095,6 +2109,35 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_processCallback_withARightToLeftOverrideInTheEmailIsRefused() {
+        assertEmailRefused("alice\\u202emoc.elpmaxe@example.com", "format", "U+202E");
+    }
+
+    @Test
+    public void test_processCallback_withAZeroWidthSpaceInTheEmailIsRefused() {
+        assertEmailRefused("ali\\u200bce@example.com", "format", "U+200B");
+    }
+
+    @Test
+    public void test_processCallback_withAByteOrderMarkInTheEmailIsRefused() {
+        assertEmailRefused("\\ufeffalice@example.com", "format", "U+FEFF");
+    }
+
+    @Test
+    public void test_processCallback_withATagCharacterInTheEmailIsRefused() {
+        // U+E0041 is outside the BMP, so it arrives as a surrogate pair and is still judged as one character
+        assertEmailRefused("alice\\udb40\\udc41@example.com", "format", "U+E0041");
+    }
+
+    @Test
+    public void test_processCallback_withAnAccentedLetterOrACombiningMarkInTheEmailKeepsItExactly() {
+        assertEmailKept("jos\\u00e9@example.com", "jos\u00e9@example.com");
+        // e followed by U+0301 COMBINING ACUTE ACCENT is a mark (Mn), not a format character
+        assertEmailKept("jose\\u0301@example.com", "jose\u0301@example.com");
+        assertEmailKept("\\u30e6\\u30fc\\u30b6\\u30fc@example.jp", "\u30e6\u30fc\u30b6\u30fc@example.jp");
+    }
+
+    @Test
     public void test_processCallback_withSpacesAndPunctuationInTheEmailKeepsItExactly() {
         assertEmailKept("first last@example.com", "first last@example.com");
         assertEmailKept("o'brien+tag@example.com", "o'brien+tag@example.com");
@@ -2124,11 +2167,48 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_describeControlCharacter_findsEveryFormatCharacter() {
+        // bidirectional embeddings, overrides and isolates, zero-width characters, word joiner, BOM, soft hyphen
+        for (final String bad : new String[] { "\u00ad", "\u200b", "\u200e", "\u202a", "\u202e", "\u2060", "\u2066", "\u2069", "\ufeff" }) {
+            final String described = OpenIdConnectAuthenticator.describeControlCharacter("ab" + bad + "cd");
+            assertEquals(String.format("the format character U+%04X at position 2 of 5", (int) bad.charAt(0)), described);
+        }
+        // the tag characters are outside the BMP: they are judged by code point, not as two surrogate halves
+        assertEquals("the format character U+E0041 at position 2 of 6",
+                OpenIdConnectAuthenticator.describeControlCharacter("ab\uDB40\uDC41cd"));
+        assertEquals("the format character U+E0001 at position 0 of 2",
+                OpenIdConnectAuthenticator.describeControlCharacter("\uDB40\uDC01"));
+    }
+
+    @Test
+    public void test_describeControlCharacter_acceptsTheZeroWidthNonJoinerAndJoiner() {
+        // they are format characters (Cf), but part of the spelling of words: Persian "mi-khaham" with U+200C, a
+        // Devanagari conjunct shown half-formed with U+200D, and an emoji ZWJ sequence
+        for (final String name : new String[] { "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937",
+                "\ud83d\udc68\u200d\ud83d\udcbb", "a\u200cb\u200dc" }) {
+            assertNull(OpenIdConnectAuthenticator.describeControlCharacter(name), name);
+        }
+        // the other zero-width characters are still refused
+        assertEquals("the format character U+200B at position 1 of 3", OpenIdConnectAuthenticator.describeControlCharacter("a\u200bb"));
+        assertEquals("the format character U+2060 at position 1 of 3", OpenIdConnectAuthenticator.describeControlCharacter("a\u2060b"));
+    }
+
+    @Test
+    public void test_processCallback_withAZeroWidthNonJoinerOrJoinerInTheEmailKeepsItExactly() {
+        // U+200C and U+200D are part of the spelling of words in scripts such as Persian and the Indic ones, and an
+        // internationalized address may carry them
+        assertEmailKept("\\u0645\\u06cc\\u200c\\u062e\\u0648\\u0627\\u0647\\u0645@example.com",
+                "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645@example.com");
+        assertEmailKept("\\u0915\\u094d\\u200d\\u0937@example.com", "\u0915\u094d\u200d\u0937@example.com");
+    }
+
+    @Test
     public void test_describeControlCharacter_leavesOrdinaryNamesAlone() {
         assertNull(OpenIdConnectAuthenticator.describeControlCharacter(null));
         assertNull(OpenIdConnectAuthenticator.describeControlCharacter(""));
         for (final String name : new String[] { "alice@example.com", "first last", "o'brien+tag@example.com", "Zo\u00eb \u5c71\u7530",
-                "a\u00a0b", "a\u200bb", "emoji\uD83D\uDE00" }) {
+                "a\u00a0b", "emoji\uD83D\uDE00", "\u30e6\u30fc\u30b6\u30fc@example.jp", "jos\u00e9@example.com",
+                "jose\u0301@example.com" }) {
             assertNull(OpenIdConnectAuthenticator.describeControlCharacter(name), name);
         }
     }
