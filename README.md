@@ -157,7 +157,10 @@ session and not every session of the user. The ID token has to carry the same `s
 * **The answer is `200` when the logout was recorded and `400` otherwise**, with `Cache-Control: no-store`. A request that
   is not a `POST` with a `logout_token` form parameter is not back-channel logout and gets the answer it always had. The first refusal of each kind
   is logged as a warning that names the failed check, and the later ones at debug level, because the endpoint is anonymous; no
-  token, `sid` or `sub` is logged. If the logout cannot be recorded
+  token, `sid` or `sub` is logged. When the keys cannot be had, the warning says why without repeating the URL: that
+  `oic.jwks.uri` must be `https`, or that the document could not be fetched from it and the kind of failure (the host
+  name could not be resolved, the connection was refused, a timeout, TLS, or the HTTP status of the answer). The document
+  is fetched again at most once a minute, and until then the same reason is given. If the logout cannot be recorded
   the answer is `400` and the same token can be sent again.
 * **A session ends when it is next used.** Fess records the logout in the coordinator index of the search engine
   (`fess_config.coordinator`), where every node reads it, so it works with in-memory sessions and with

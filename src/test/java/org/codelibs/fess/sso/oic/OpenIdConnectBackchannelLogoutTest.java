@@ -67,6 +67,9 @@ public class OpenIdConnectBackchannelLogoutTest extends UnitFessTestCase {
 
     private String issuer = TestJwt.ISSUER;
 
+    /** Whether the JWKS document is fetched from {@link #jwksUri} as the authenticator does, rather than handed over. */
+    private boolean realFetch;
+
     @Override
     protected void setUp(final TestInfo testInfo) throws Exception {
         super.setUp(testInfo);
@@ -111,6 +114,9 @@ public class OpenIdConnectBackchannelLogoutTest extends UnitFessTestCase {
         @Override
         protected String fetchJwks(final String url) {
             jwksFetches.incrementAndGet();
+            if (realFetch) {
+                return super.fetchJwks(url);
+            }
             return TestJwt.jwks(TestJwt.rsaJwk((RSAPublicKey) KEY.getPublic(), KID));
         }
 
@@ -293,6 +299,110 @@ public class OpenIdConnectBackchannelLogoutTest extends UnitFessTestCase {
             }
         }
         Assertions.assertEquals(2, appender.warnings().size(), "the replay and the nonce");
+    }
+
+    /**
+     * Sends a valid logout token twice to one node whose JWKS document cannot be fetched, and returns the warnings.
+     * The token is valid, so the only reason to refuse it is the JWKS URI.
+     */
+    private List<String> warningsOfTwoRequestsWithJwksUri(final String uri) {
+        realFetch = true;
+        jwksUri = uri;
+        final Node node = node();
+        final String token = logoutToken("sid-1", "user-1");
+        final LogCapturingAppender appender = LogCapturingAppender.attach(OpenIdConnectAuthenticator.class.getName(), Level.DEBUG);
+        try {
+            assertEquals(400, status(node.receive("POST", token)));
+            clock.addAndGet(1000L);
+            assertEquals(400, status(node.receive("POST", logoutToken("sid-2", "user-2"))));
+        } finally {
+            appender.detach();
+        }
+        for (final LogEvent event : appender.events()) {
+            final String line = event.getMessage().getFormattedMessage();
+            assertFalse(line.contains(token), line);
+            assertFalse(line.contains(uri), line);
+            assertFalse(line.contains("sid-1"), line);
+        }
+        assertTrue(store.revocations.isEmpty());
+        return appender.warnings();
+    }
+
+    @Test
+    public void test_aJwksUriThatIsHttpForAnotherHostIsRefusedSayingHttpsIsRequired() {
+        final List<String> warnings = warningsOfTwoRequestsWithJwksUri("http://idp.example.com/jwks");
+
+        // one warning, for the first request: the second one is refused for the same reason
+        Assertions.assertEquals(1, warnings.size(), String.valueOf(warnings));
+        Assertions.assertTrue(
+                warnings.get(0)
+                        .endsWith("No signature key of the provider is available: oic.jwks.uri must be https"
+                                + " (http is accepted only for localhost, 127.x.x.x and ::1), so the JWKS document is not fetched."),
+                warnings.get(0));
+        Assertions.assertEquals(1, jwksFetches.get(), "the second request is too soon to try again");
+    }
+
+    @Test
+    public void test_aJwksUriWithAFragmentIsRefusedSayingSo() {
+        final List<String> warnings = warningsOfTwoRequestsWithJwksUri("https://idp.example.com/jwks#keys");
+
+        Assertions.assertEquals(1, warnings.size(), String.valueOf(warnings));
+        Assertions.assertTrue(warnings.get(0)
+                .endsWith(
+                        "No signature key of the provider is available: oic.jwks.uri must not contain a #fragment, so the JWKS document is not fetched."),
+                warnings.get(0));
+    }
+
+    @Test
+    public void test_aJwksUriThatCannotBeReachedIsRefusedSayingTheFetchFailed() throws Exception {
+        final int port;
+        try (java.net.ServerSocket socket = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            port = socket.getLocalPort();
+        }
+        final List<String> warnings = warningsOfTwoRequestsWithJwksUri("http://127.0.0.1:" + port + "/jwks");
+
+        Assertions.assertEquals(1, warnings.size(), String.valueOf(warnings));
+        Assertions.assertTrue(warnings.get(0)
+                .endsWith("No signature key of the provider is available: The JWKS document could not be fetched from oic.jwks.uri:"
+                        + " the connection was refused or could not be made (ConnectException)."),
+                warnings.get(0));
+        Assertions.assertFalse(warnings.get(0).contains(String.valueOf(port)), warnings.get(0));
+    }
+
+    @Test
+    public void test_aChangedJwksUriIsFetchedAtOnceAndWarnsWithItsOwnReason() throws Exception {
+        final int port;
+        try (java.net.ServerSocket socket = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            port = socket.getLocalPort();
+        }
+        realFetch = true;
+        jwksUri = "http://idp.example.com/jwks";
+        final Node node = node();
+        final LogCapturingAppender appender = LogCapturingAppender.attach(OpenIdConnectAuthenticator.class.getName(), Level.DEBUG);
+        try {
+            assertEquals(400, status(node.receive("POST", logoutToken("sid-1", "user-1"))));
+            // the setting is changed without a restart and without waiting for the interval
+            jwksUri = "http://127.0.0.1:" + port + "/jwks";
+            assertEquals(400, status(node.receive("POST", logoutToken("sid-2", "user-2"))));
+        } finally {
+            appender.detach();
+        }
+        final List<String> warnings = appender.warnings();
+        Assertions.assertEquals(2, warnings.size(), String.valueOf(warnings));
+        Assertions.assertTrue(warnings.get(0).contains("oic.jwks.uri must be https"), warnings.get(0));
+        Assertions.assertTrue(warnings.get(1).contains("could not be fetched from oic.jwks.uri"), warnings.get(1));
+        Assertions.assertTrue(warnings.get(1).contains("(ConnectException)"), warnings.get(1));
+        Assertions.assertEquals(2, jwksFetches.get());
+    }
+
+    @Test
+    public void test_theCredentialsOfAJwksUriAreNotLogged() {
+        final List<String> warnings = warningsOfTwoRequestsWithJwksUri("http://user:SECRET-MARKER@idp.example.com/jwks?key=QUERY-MARKER");
+
+        Assertions.assertEquals(1, warnings.size(), String.valueOf(warnings));
+        Assertions.assertTrue(warnings.get(0).contains("oic.jwks.uri must be https"), warnings.get(0));
+        Assertions.assertFalse(warnings.get(0).contains("SECRET-MARKER"), warnings.get(0));
+        Assertions.assertFalse(warnings.get(0).contains("QUERY-MARKER"), warnings.get(0));
     }
 
     // ===================================================================================

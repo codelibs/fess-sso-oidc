@@ -2132,4 +2132,25 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
             assertNull(OpenIdConnectAuthenticator.describeControlCharacter(name), name);
         }
     }
+
+    @Test
+    public void test_describeFetchFailure_namesTheKindOfFailureAndNotTheUrl() {
+        final String url = "https://user:SECRET-MARKER@idp.example.com/jwks";
+        assertEquals("the host name could not be resolved (UnknownHostException)",
+                OpenIdConnectAuthenticator.describeFetchFailure(new java.net.UnknownHostException("idp.example.com")));
+        assertEquals("the connection or the response timed out (SocketTimeoutException)",
+                OpenIdConnectAuthenticator.describeFetchFailure(new java.net.SocketTimeoutException("Read timed out")));
+        assertEquals("the connection was refused or could not be made (ConnectException)",
+                OpenIdConnectAuthenticator.describeFetchFailure(new java.net.ConnectException("Connection refused")));
+        assertEquals("there is no route to the host (NoRouteToHostException)",
+                OpenIdConnectAuthenticator.describeFetchFailure(new java.net.NoRouteToHostException("No route to host")));
+        assertEquals("the TLS connection could not be established (SSLHandshakeException)",
+                OpenIdConnectAuthenticator.describeFetchFailure(new javax.net.ssl.SSLHandshakeException("PKIX path building failed")));
+        assertEquals("the request could not be made (IllegalArgumentException)",
+                OpenIdConnectAuthenticator.describeFetchFailure(new IllegalArgumentException(url)));
+        // the message of a FileNotFoundException is the URL, which may carry credentials
+        final String described = OpenIdConnectAuthenticator.describeFetchFailure(new java.io.FileNotFoundException(url));
+        assertEquals("the connection failed (FileNotFoundException)", described);
+        assertFalse(described.contains("SECRET-MARKER"));
+    }
 }

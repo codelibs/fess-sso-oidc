@@ -105,6 +105,46 @@ public class JwksKeySourceTest {
     }
 
     @Test
+    public void test_aFailedFetchIsReportedWithItsReasonUntilTheDocumentIsFetchedAgain() {
+        document.set(null);
+        assertEquals("The JWKS endpoint answered HTTP 503.",
+                assertThrows(IllegalStateException.class, () -> source.find("k1", "RSA")).getMessage());
+        // too soon to fetch again: the reason is still that the document could not be fetched, not a missing key
+        for (int i = 0; i < 3; i++) {
+            assertEquals("The JWKS endpoint answered HTTP 503.",
+                    assertThrows(IllegalStateException.class, () -> source.find("k1", "RSA")).getMessage());
+        }
+        assertEquals(1, fetches.get());
+
+        document.set(TestJwt.jwks(TestJwt.rsaJwk((RSAPublicKey) RSA_1.getPublic(), "k1")));
+        now.addAndGet(JwksKeySource.MIN_FETCH_INTERVAL_MILLIS);
+        assertEquals(1, source.find("k1", "RSA").size());
+        // once a fetch succeeds, a kid that is not in the document is reported as such
+        assertEquals("The JWKS document has no usable RSA key for the kid of the token.",
+                assertThrows(IllegalStateException.class, () -> source.find("made-up", "RSA")).getMessage());
+    }
+
+    @Test
+    public void test_aChangedUriIsFetchedAtOnce() {
+        final AtomicReference<String> uri = new AtomicReference<>("http://idp.example.com/jwks");
+        final JwksKeySource changing = new JwksKeySource(uri::get, url -> {
+            fetches.incrementAndGet();
+            if (url.startsWith("http:")) {
+                throw new IllegalStateException("http refused");
+            }
+            return document.get();
+        }, new OpenIdConnectAuthenticator()::parseJsonObject, now::get);
+        assertEquals("http refused", assertThrows(IllegalStateException.class, () -> changing.find("k1", "RSA")).getMessage());
+        assertEquals("http refused", assertThrows(IllegalStateException.class, () -> changing.find("k1", "RSA")).getMessage());
+        assertEquals(1, fetches.get());
+
+        // corrected without waiting for the interval: the new URI is asked, not the reason of the old one repeated
+        uri.set("https://idp.example.com/jwks");
+        assertEquals(1, changing.find("k1", "RSA").size());
+        assertEquals(2, fetches.get());
+    }
+
+    @Test
     public void test_theKeysAreNotTrustedPastTheirAgeWhenTheDocumentCannotBeRead() {
         source.find("k1", "RSA");
         document.set(null);
