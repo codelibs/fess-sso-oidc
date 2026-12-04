@@ -66,10 +66,13 @@ Then configure the client registered with the OpenID provider:
 Both endpoint URLs, and the value for `oic.issuer` (the document's `issuer`, copied exactly), can be
 read from the provider's `/.well-known/openid-configuration`.
 
-A `-Dfess.system.<key>=...` on the JVM command line reaches `oic.default.groups` and
-`oic.default.roles` only, and there only for a key `system.properties` does not hold. The other
-nine are read straight from the `systemProperties` component, which never consults JVM system
-properties: for those, the file or the administration screen is the only channel.
+A `-Dfess.system.<key>=...` on the JVM command line, or, from Fess 15.10, the environment variable
+`FESS_SYSTEM_<KEY>` (`oic.default.groups` is `FESS_SYSTEM_OIC_DEFAULT_GROUPS`), reaches
+`oic.default.groups` and `oic.default.roles` only, and there only for a key `system.properties`
+does not hold. The other ten are read from `system.properties` alone: for those, the file or the
+administration screen is the only channel. The administration screen shows a value given by an
+option or a variable although the login does not use it, so do not give `oic.client.secret` that
+way.
 
 Six things are worth knowing before the first login:
 
