@@ -389,6 +389,35 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
     }
 
     /**
+     * Finds the first value of the {@code groups} claim that a name must not contain.
+     *
+     * <p>A group becomes a permission name, which documents are matched against exactly, for an allow as for a deny.
+     * It is therefore used as the provider sent it or the login is refused: rewriting it could turn it into another
+     * name, and dropping it could drop a deny. The characters refused are those of
+     * {@link #describeControlCharacter(String)}, the same as in the user name. Each value is judged as
+     * {@link OpenIdConnectCredential#getUserGroups()} uses it, so the white space that is trimmed off a claim that is
+     * a single string is not judged. The configured {@code oic.default.groups} are not judged either.</p>
+     *
+     * @param claim The {@code groups} claim, which may be null.
+     * @param credential The credential of the login.
+     * @return A description of the first refused character that does not repeat the value, or null if there is none.
+     */
+    private static String describeUnusableGroup(final Object claim, final OpenIdConnectCredential credential) {
+        // anything else leaves the user with the configured default groups
+        if (!(claim instanceof String || claim instanceof List)) {
+            return null;
+        }
+        final String[] groups = credential.getUserGroups();
+        for (int i = 0; i < groups.length; i++) {
+            final String unusable = describeControlCharacter(groups[i]);
+            if (unusable != null) {
+                return String.format("The value %d of %d of the groups claim contains %s", i + 1, groups.length, unusable);
+            }
+        }
+        return null;
+    }
+
+    /**
      * Gets the authorization URL for OpenID Connect.
      *
      * @param request the HTTP servlet request
@@ -573,6 +602,12 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
             if (unusable != null) {
                 logger.warn("The email claim, which is the user id, contains {}. It is used as the user name exactly as the provider"
                         + " sent it, so it is not rewritten and the login is refused.", unusable);
+                return null;
+            }
+            final String unusableGroup = describeUnusableGroup(attributes.get("groups"), credential);
+            if (unusableGroup != null) {
+                logger.warn("{}. It is a group name exactly as the provider sent it, so it is not rewritten and the login is refused.",
+                        unusableGroup);
                 return null;
             }
             return credential;

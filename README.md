@@ -91,7 +91,12 @@ Six things are worth knowing before the first login:
   provider that emits full paths sends `/parent/child`, which does not match a document tagged with
   the plain name. A claim that is absent falls back to `oic.default.groups`; a claim that is present
   but empty does not, and leaves the user with no groups. Roles are always `oic.default.roles`:
-  no claim is read for them.
+  no claim is read for them. A login is refused when a value of the claim contains a control
+  character, a line or paragraph separator or an invisible format character, by the same rule as for
+  the `email` claim; one warning names the position of the value and the character code, not the
+  value. The value is neither rewritten nor dropped, since a document may deny that group. A claim
+  that is a single string is trimmed first; the elements of an array are judged as they are. The
+  configured `oic.default.groups` and `oic.default.roles` are not checked.
 * **An empty `oic.redirect.url` is not an absent one.** The fallback to `{oic.base.url}/sso/`
   applies only when the key is missing. A `oic.redirect.url=` line in `system.properties` makes the
   authorization request carry a valueless `redirect_uri` parameter, so either give it a value or

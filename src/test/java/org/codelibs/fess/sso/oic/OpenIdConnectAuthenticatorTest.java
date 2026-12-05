@@ -2233,4 +2233,81 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
         assertEquals("the connection failed (FileNotFoundException)", described);
         assertFalse(described.contains("SECRET-MARKER"));
     }
+
+    // ===================================================================================
+    //                                                                        Group values
+    //                                                                        ============
+
+    @Test
+    public void test_processCallback_withARightToLeftOverrideInAGroupIsRefused() {
+        assertGroupsRefused("[\"users\",\"sales\\u202enimda\"]", "value 2 of 2", "format", "U+202E");
+    }
+
+    @Test
+    public void test_processCallback_withAZeroWidthSpaceInAGroupIsRefused() {
+        assertGroupsRefused("[\"sales\\u200b\",\"users\"]", "value 1 of 2", "format", "U+200B");
+    }
+
+    @Test
+    public void test_processCallback_withALineBreakInAGroupIsRefused() {
+        assertGroupsRefused("[\"sales\\r\\naction:LOGIN\"]", "value 1 of 1", "control", "U+000D");
+        // an element of an array is used as it is, so a line break at its end is part of the name
+        assertGroupsRefused("[\"sales\\n\"]", "value 1 of 1", "control", "U+000A");
+    }
+
+    @Test
+    public void test_processCallback_withAnUnusableCharacterInASingleStringGroupIsRefused() {
+        assertGroupsRefused("\"sales\\u0085admin\"", "value 1 of 1", "control", "U+0085");
+        assertGroupsRefused("\"\\ufeffsales\"", "value 1 of 1", "format", "U+FEFF");
+    }
+
+    @Test
+    public void test_processCallback_withOrdinaryGroupsKeepsThemExactly() {
+        assertGroupsKept("[\"DOMAIN\\\\sales\",\"Zo\\u00eb \\u5c71\\u7530\",\"a\\u00a0b\\ud83d\\ude00\"]", "DOMAIN\\sales",
+                "Zo\u00eb \u5c71\u7530", "a\u00a0b\uD83D\uDE00");
+        // U+200C and U+200D are part of the spelling of words, as in the user name
+        assertGroupsKept("[\"\\u0645\\u06cc\\u200c\\u062e\",\"\\u0915\\u094d\\u200d\\u0937\"]", "\u0645\u06cc\u200c\u062e",
+                "\u0915\u094d\u200d\u0937");
+        // a single string is trimmed before it is used, so the white space around it is not part of the name
+        assertGroupsKept("\" \\tsales\\r\\n\"", "sales");
+        assertGroupsKept("[]");
+    }
+
+    @Test
+    public void test_processCallback_doesNotJudgeTheConfiguredDefaultGroups() {
+        ComponentUtil.getSystemProperties().setProperty("oic.default.groups", "sales\u200b");
+        try {
+            assertNotNull(callbackWith(jwtOf("{\"email\":\"user@example.com\"}")));
+            assertNotNull(callbackWith(jwtOf("{\"email\":\"user@example.com\",\"groups\":null}")));
+        } finally {
+            ComponentUtil.getSystemProperties().remove("oic.default.groups");
+        }
+    }
+
+    private void assertGroupsRefused(final String groupsJson, final String position, final String kind, final String code) {
+        final LoginCredential[] result = new LoginCredential[1];
+        final LogCapturingAppender appender = LogCapturingAppender.attach(OpenIdConnectAuthenticator.class.getName(), Level.WARN);
+        try {
+            result[0] = callbackWith(jwtOf("{\"email\":\"user@example.com\",\"groups\":" + groupsJson + "}"));
+        } finally {
+            appender.detach();
+        }
+        assertNull(result[0], groupsJson);
+        // the reminder that oic.issuer is not set is logged by every callback; it is not what is tested here
+        final List<String> warnings = appender.warnings().stream().filter(w -> !w.startsWith("oic.issuer is not set")).toList();
+        assertEquals(1, warnings.size(), String.valueOf(warnings));
+        final String warning = warnings.get(0);
+        assertTrue(warning.startsWith("The " + position + " of the groups claim contains the " + kind + " character " + code + " at"),
+                warning);
+        // neither the group nor the user is repeated, and nothing in the line can break it or hide in it
+        assertFalse(warning.contains("sales"), warning);
+        assertFalse(warning.contains("example.com"), warning);
+        assertFalse(warning.matches("(?s).*[\\p{Cc}\\p{Cf}\\u2028\\u2029].*"), warning);
+    }
+
+    private void assertGroupsKept(final String groupsJson, final String... expected) {
+        final LoginCredential credential = callbackWith(jwtOf("{\"email\":\"user@example.com\",\"groups\":" + groupsJson + "}"));
+        assertNotNull(credential, groupsJson);
+        assertEquals(List.of(expected), List.of(((OpenIdConnectCredential) credential).getUserGroups()));
+    }
 }
