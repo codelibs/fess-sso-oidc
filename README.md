@@ -80,7 +80,10 @@ following wins, which is also what the General page of the administration screen
 
 Give `oic.client.secret` by the variable rather than the option: an option is visible in the process
 list. Saving the General page does not store a value that a key gets from the option or the variable,
-but a value changed there is stored and wins from then on. Changes to be aware of when upgrading are
+but a value changed there is stored and wins from then on. On a Fess build without the change of
+codelibs/fess#4058, however, a value that the page shows, such as an endpoint URL or `oic.scope`, is
+copied into `system.properties` by every save, even an unchanged one, when it has blanks or a line
+break at its start or end: give such a value without them. Changes to be aware of when upgrading are
 listed in [UPGRADING.md](UPGRADING.md).
 
 Six things are worth knowing before the first login:
