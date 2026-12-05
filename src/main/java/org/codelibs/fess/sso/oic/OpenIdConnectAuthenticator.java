@@ -42,7 +42,6 @@ import javax.net.ssl.SSLException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.lang.StringUtil;
-import org.codelibs.core.misc.DynamicProperties;
 import org.codelibs.fess.app.web.base.login.ActionResponseCredential;
 import org.codelibs.fess.app.web.base.login.FessLoginAssist.LoginCredentialResolver;
 import org.codelibs.fess.crawler.Constants;
@@ -469,7 +468,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return false only if PKCE is turned off
      */
     protected boolean isOicPkceEnabled() {
-        return !"false".equalsIgnoreCase(ComponentUtil.getSystemProperties().getProperty(OIC_PKCE, "true").trim());
+        return !"false".equalsIgnoreCase(ComponentUtil.getFessConfig().getSystemProperty(OIC_PKCE, "true").trim());
     }
 
     /**
@@ -945,7 +944,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the client secret
      */
     protected String getOicClientSecret() {
-        return ComponentUtil.getSystemProperties().getProperty(OIC_CLIENT_SECRET, StringUtil.EMPTY);
+        return ComponentUtil.getFessConfig().getSystemProperty(OIC_CLIENT_SECRET, StringUtil.EMPTY);
     }
 
     /**
@@ -954,7 +953,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the token server URL
      */
     protected String getOicTokenServerUrl() {
-        return ComponentUtil.getSystemProperties().getProperty(OIC_TOKEN_SERVER_URL, "https://accounts.google.com/o/oauth2/token");
+        return ComponentUtil.getFessConfig().getSystemProperty(OIC_TOKEN_SERVER_URL, "https://accounts.google.com/o/oauth2/token");
     }
 
     /**
@@ -963,7 +962,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the redirect URL
      */
     protected String getOicRedirectUrl() {
-        final String redirectUrl = ComponentUtil.getSystemProperties().getProperty(OIC_REDIRECT_URL);
+        final String redirectUrl = ComponentUtil.getFessConfig().getSystemProperty(OIC_REDIRECT_URL);
         return redirectUrl != null ? redirectUrl : buildDefaultRedirectUrl();
     }
 
@@ -975,8 +974,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the default redirect URL
      */
     protected String buildDefaultRedirectUrl() {
-        final DynamicProperties systemProperties = ComponentUtil.getSystemProperties();
-        String baseUrl = systemProperties.getProperty(OIC_BASE_URL);
+        String baseUrl = ComponentUtil.getFessConfig().getSystemProperty(OIC_BASE_URL);
         if (StringUtil.isBlank(baseUrl)) {
             baseUrl = "http://localhost:8080";
         }
@@ -992,7 +990,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the scope
      */
     protected String getOicScope() {
-        return ComponentUtil.getSystemProperties().getProperty(OIC_SCOPE, StringUtil.EMPTY);
+        return ComponentUtil.getFessConfig().getSystemProperty(OIC_SCOPE, StringUtil.EMPTY);
     }
 
     /**
@@ -1001,7 +999,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the client ID
      */
     protected String getOicClientId() {
-        return ComponentUtil.getSystemProperties().getProperty(OIC_CLIENT_ID, StringUtil.EMPTY);
+        return ComponentUtil.getFessConfig().getSystemProperty(OIC_CLIENT_ID, StringUtil.EMPTY);
     }
 
     /**
@@ -1010,7 +1008,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the issuer, trimmed; empty when the check is not configured
      */
     protected String getOicIssuer() {
-        return ComponentUtil.getSystemProperties().getProperty(OIC_ISSUER, StringUtil.EMPTY).trim();
+        return ComponentUtil.getFessConfig().getSystemProperty(OIC_ISSUER, StringUtil.EMPTY).trim();
     }
 
     /**
@@ -1019,7 +1017,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the authorization server URL
      */
     protected String getOicAuthServerUrl() {
-        return ComponentUtil.getSystemProperties().getProperty(OIC_AUTH_SERVER_URL, "https://accounts.google.com/o/oauth2/auth");
+        return ComponentUtil.getFessConfig().getSystemProperty(OIC_AUTH_SERVER_URL, "https://accounts.google.com/o/oauth2/auth");
     }
 
     /**
@@ -1028,7 +1026,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @return the URI, trimmed; empty when back-channel logout is not turned on
      */
     protected String getOicJwksUri() {
-        return ComponentUtil.getSystemProperties().getProperty(OIC_JWKS_URI, StringUtil.EMPTY).trim();
+        return ComponentUtil.getFessConfig().getSystemProperty(OIC_JWKS_URI, StringUtil.EMPTY).trim();
     }
 
     // ===================================================================================
