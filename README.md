@@ -54,9 +54,9 @@ Then configure the client registered with the OpenID provider:
 | `oic.token.server.url` | the token endpoint (default `https://accounts.google.com/o/oauth2/token`) |
 | `oic.client.id` | the client ID |
 | `oic.client.secret` | the client secret |
-| `oic.issuer` | the issuer identifier the ID token's `iss` claim has to equal; optional, see below. `system.properties` only: the administration screen has no field for it |
-| `oic.jwks.uri` | the provider's `jwks_uri`; setting it turns on back-channel logout, see below. Optional. `system.properties` only: the administration screen has no field for it |
-| `oic.pkce` | `false` turns PKCE off; any other value, and an absent key, leave it on. Optional, see below. `system.properties` only: the administration screen has no field for it |
+| `oic.issuer` | the issuer identifier the ID token's `iss` claim has to equal; optional, see below. The administration screen has no field for it |
+| `oic.jwks.uri` | the provider's `jwks_uri`; setting it turns on back-channel logout, see below. Optional. The administration screen has no field for it |
+| `oic.pkce` | `false` turns PKCE off; any other value, and an absent key, leave it on. Optional, see below. The administration screen has no field for it |
 | `oic.scope` | the requested scopes, space-separated; the provider needs `openid` and Fess needs `email` |
 | `oic.redirect.url` | the redirect URI; `{oic.base.url}/sso/` is used when the key is absent |
 | `oic.base.url` | the Fess base URL the redirect URI is built from (default `http://localhost:8080`) |
@@ -66,13 +66,22 @@ Then configure the client registered with the OpenID provider:
 Both endpoint URLs, and the value for `oic.issuer` (the document's `issuer`, copied exactly), can be
 read from the provider's `/.well-known/openid-configuration`.
 
-A `-Dfess.system.<key>=...` on the JVM command line, or, from Fess 15.10, the environment variable
-`FESS_SYSTEM_<KEY>` (`oic.default.groups` is `FESS_SYSTEM_OIC_DEFAULT_GROUPS`), reaches
-`oic.default.groups` and `oic.default.roles` only, and there only for a key `system.properties`
-does not hold. The other ten are read from `system.properties` alone: for those, the file or the
-administration screen is the only channel. The administration screen shows a value given by an
-option or a variable although the login does not use it, so do not give `oic.client.secret` that
-way.
+An `oic.*` key that `system.properties` does not hold is read, like other Fess settings, from the
+`-Dfess.system.<key>=...` option on the JVM command line and from the `FESS_SYSTEM_<KEY>` environment
+variable: the key in upper case with every `.` replaced by `_`, so `oic.client.secret` is
+`FESS_SYSTEM_OIC_CLIENT_SECRET`. Every key above can be given in any of these ways. The first of the
+following wins, which is also what the General page of the administration screen shows:
+
+1. the value in `system.properties`, even an empty one;
+2. a `-Dfess.system.<key>` option with a value;
+3. the environment variable (an empty variable counts as not set);
+4. a `-Dfess.system.<key>=` option with nothing after the `=`, which gives an empty value;
+5. the default.
+
+Give `oic.client.secret` by the variable rather than the option: an option is visible in the process
+list. Saving the General page does not store a value that a key gets from the option or the variable,
+but a value changed there is stored and wins from then on. Changes to be aware of when upgrading are
+listed in [UPGRADING.md](UPGRADING.md).
 
 Six things are worth knowing before the first login:
 
@@ -93,10 +102,11 @@ Six things are worth knowing before the first login:
   but empty does not, and leaves the user with no groups. Roles are always `oic.default.roles`:
   no claim is read for them.
 * **An empty `oic.redirect.url` is not an absent one.** The fallback to `{oic.base.url}/sso/`
-  applies only when the key is missing. A `oic.redirect.url=` line in `system.properties` makes the
-  authorization request carry a valueless `redirect_uri` parameter, so either give it a value or
-  remove the line. A blank field on the General page is safe: saving it removes the key, and the
-  fallback applies.
+  applies only when the key is missing. A `oic.redirect.url=` line in `system.properties`, or an empty
+  `-Dfess.system.oic.redirect.url=` option with no variable set, makes the authorization request carry
+  a valueless `redirect_uri` parameter, so either give it a value or remove the line or the option. A
+  blank field on the General page removes the key from `system.properties`, and then the option, the
+  variable or the fallback applies.
 * **The ID token's signature is deliberately not verified; TLS to the token endpoint is the trust
   anchor.** The token is read from the token endpoint over the back channel and never from the
   browser, and [OpenID Connect Core 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)
