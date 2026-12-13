@@ -207,7 +207,7 @@ for the provider side of the registration.
 
 | Fess | Plugin |
 | --- | --- |
-| 15.9.x | 15.9.x |
+| 15.11.x | 15.11.x |
 
 Match the minor version. Installing this plugin into Fess 15.8 or earlier breaks SSO with a 500:
 those versions register `oicAuthenticator` in their own `fess_sso++.xml`, and a second
