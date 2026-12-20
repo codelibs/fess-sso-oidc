@@ -925,9 +925,10 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
             // The class name tells a broken body from a failed read. A RuntimeException is the parser giving up,
             // and its name (NullPointerException, for one) would only mislead.
             final String kind = e instanceof IOException ? ": " + e.getClass().getSimpleName() : "";
+            final String contentType = response.getContentType();
             throw new IOException("the token endpoint answered HTTP " + statusCode + " (Content-Type: "
-                    + sanitizeForLog(response.getContentType()) + ") with a body that could not be read as a JSON token response" + kind,
-                    e);
+                    + (StringUtil.isBlank(contentType) ? "none" : sanitizeForLog(contentType))
+                    + ") with a body that could not be read as a JSON token response" + kind, e);
         }
         if (tokenResponse == null) {
             // parseAs answers null for a status that carries no body, such as 204.
