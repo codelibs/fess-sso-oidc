@@ -1272,7 +1272,9 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
             server.stop(0);
         }
         assertEquals(1, appender.eventsAt(Level.WARN).size(), "warnings: " + appender.warnings());
-        assertTrue(appender.warnings().get(0).startsWith("Failed to process the OpenID Connect callback: "), appender.warnings().get(0));
+        // Not the parser's NullPointerException by name, which would read as a defect of Fess.
+        assertEquals("Failed to process the OpenID Connect callback: the token endpoint answered HTTP 200 (Content-Type: application/json)"
+                + " with a body that could not be read as a JSON token response", appender.warnings().get(0));
         assertNull(appender.eventsAt(Level.WARN).get(0).getThrown(), "the refusal must not be logged with a stack trace");
     }
 
@@ -1284,7 +1286,7 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
         server.createContext("/token", exchange -> {
             final byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", contentType);
-            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(bytes);
             }
@@ -1352,6 +1354,53 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
         assertEquals(1, rendered.size(), "rendered: " + rendered);
         assertSingleLine(rendered);
         assertTrue(rendered.get(0).contains("error=bad????"), rendered.get(0));
+    }
+
+    @Test
+    public void test_processCallback_aTokenAnswerThatCannotBeReadIsDescribed() throws IOException {
+        // The parser's own message is advice to a programmer ("Use JsonReader.setStrictness(...)"), is empty for a
+        // JSON value that is not an object, and quotes field names of the body, line breaks included.
+        final String[][] contentTypeAndBody = { //
+                { "text/html", "<!DOCTYPE html><html><body>BODYMARKER</body></html>" }, //
+                { "application/json", "\"BODYMARKER\"" }, //
+                { "application/json", "[1]" }, //
+                { "application/json", "" }, //
+                { "application/json", "{\"access_token\":\"BODYMARKER" }, //
+                { "application/json", "{\"a\\r\\n" + FORGED_LINE + "\":tru}" } };
+        for (final String[] pair : contentTypeAndBody) {
+            final List<String> rendered = loggedWhenTheTokenEndpointRefuses(200, pair[0], pair[1]);
+            final String warning = rendered.stream().filter(m -> m.startsWith("Failed to process the OpenID")).findFirst().orElseThrow();
+            assertTrue(
+                    warning.startsWith("Failed to process the OpenID Connect callback: the token endpoint answered HTTP 200 (Content-Type: "
+                            + pair[0] + ") with a body that could not be read as a JSON token response"),
+                    pair[1] + " -> " + warning);
+            assertFalse(warning.contains("BODYMARKER") || warning.contains(FORGED_LINE) || warning.contains("\n"), warning);
+        }
+    }
+
+    @Test
+    public void test_processCallback_anErrorAnswerCutAfterAFieldNameIsRefused() throws IOException {
+        final List<String> rendered = loggedWhenTheTokenEndpointRefuses(400, "application/json", "{\"error\":");
+        final String warning = rendered.stream().filter(m -> m.startsWith("Failed to process the OpenID")).findFirst().orElseThrow();
+        assertEquals("Failed to process the OpenID Connect callback: The error response of the token endpoint is not a complete JSON"
+                + " document.", warning);
+    }
+
+    @Test
+    public void test_processCallback_aTokenAnswerWithoutABodyIsRefused() throws IOException {
+        final List<String> rendered = loggedWhenTheTokenEndpointRefuses(204, "application/json", "");
+        final String warning = rendered.stream().filter(m -> m.startsWith("Failed to process")).findFirst().orElseThrow();
+        assertEquals("Failed to process the OpenID Connect callback: the token endpoint answered HTTP 204 without a body", warning);
+    }
+
+    @Test
+    public void test_processCallback_aClaimSetThatIsNotJsonIsDescribed() {
+        final String claims = "{\"a\\r\\n" + FORGED_LINE + "\":tru}";
+        final LoginCredential[] result = new LoginCredential[1];
+        final List<String> messages = loggedByCallback(authenticatorReturning(tokenResponseWith(jwtOf(claims))), result);
+        assertNull(result[0]);
+        assertTrue(messages.contains("Failed to process the OpenID Connect callback: The ID token claim set is not valid JSON."),
+                "messages: " + messages);
     }
 
     @Test

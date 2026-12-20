@@ -748,13 +748,16 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      *
      * @param jwtClaim the JWT claim string
      * @param attributes the attributes map to populate
-     * @throws IOException if an I/O error occurs
+     * @throws IOException if the claim string is not valid JSON
      * @throws IllegalArgumentException if the claim string is not a complete JSON object
      */
     protected void parseJwtClaim(final String jwtClaim, final Map<String, Object> attributes) throws IOException {
         try (final JsonParser jsonParser = jsonFactory.createJsonParser(jwtClaim)) {
             jsonParser.nextToken();
             attributes.putAll(parseObject(jsonParser));
+        } catch (final IOException e) {
+            // The parser's message quotes claim names, which may hold line breaks, so it is only kept as the cause.
+            throw new IOException("The ID token claim set is not valid JSON.", e);
         }
     }
 
@@ -878,7 +881,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      * @param codeVerifier the PKCE code verifier of the authorization request, sent as {@code code_verifier}
      *        (null or blank if the request carried no challenge, and then nothing is sent)
      * @return the token response
-     * @throws IOException if an I/O error occurs, or the token response is cut off
+     * @throws IOException if an I/O error occurs, or the answer cannot be read as a JSON token response
      * @throws IllegalArgumentException if the token server URL is not acceptable, see {@link #requireSecureTokenEndpoint(String)}
      */
     protected TokenResponse getTokenUrl(final String code, final String codeVerifier) throws IOException {
@@ -894,13 +897,43 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
             if (StringUtil.isNotBlank(codeVerifier)) {
                 request.set("code_verifier", codeVerifier);
             }
-            return request.execute();
+            return readTokenResponse(request.executeUnparsed());
         } catch (final NullPointerException e) {
-            // The JSON parser of the HTTP client dereferences the missing token when the response ends
-            // right after a field name or its colon. Every other truncation is an IOException, so this
-            // one is made the same, which processCallback turns into a refused login.
-            throw new IOException("The token response is not a complete JSON document.", e);
+            // The JSON parser of the HTTP client dereferences the missing token when a document ends
+            // right after a field name or its colon. A successful answer is covered by readTokenResponse;
+            // this is the body of an error answer, which executeUnparsed parses itself. It is made an
+            // IOException, which processCallback turns into a refused login.
+            throw new IOException("The error response of the token endpoint is not a complete JSON document.", e);
         }
+    }
+
+    /**
+     * Reads a successful answer of the token endpoint. What the JSON parser says about a body it cannot read is
+     * no help to an administrator: it is advice to a programmer or nothing at all, and it quotes field names of
+     * the body. The log gets the status and the content type instead, and the parser's exception stays as the cause.
+     *
+     * @param response the successful answer
+     * @return the token response
+     * @throws IOException if the answer has no body, or the body cannot be read as a JSON token response
+     */
+    private static TokenResponse readTokenResponse(final HttpResponse response) throws IOException {
+        final int statusCode = response.getStatusCode();
+        final TokenResponse tokenResponse;
+        try {
+            tokenResponse = response.parseAs(TokenResponse.class);
+        } catch (final IOException | RuntimeException e) {
+            // The class name tells a broken body from a failed read. A RuntimeException is the parser giving up,
+            // and its name (NullPointerException, for one) would only mislead.
+            final String kind = e instanceof IOException ? ": " + e.getClass().getSimpleName() : "";
+            throw new IOException("the token endpoint answered HTTP " + statusCode + " (Content-Type: "
+                    + sanitizeForLog(response.getContentType()) + ") with a body that could not be read as a JSON token response" + kind,
+                    e);
+        }
+        if (tokenResponse == null) {
+            // parseAs answers null for a status that carries no body, such as 204.
+            throw new IOException("the token endpoint answered HTTP " + statusCode + " without a body");
+        }
+        return tokenResponse;
     }
 
     private static GenericUrl toGenericUrl(final String url) {
