@@ -1285,7 +1285,9 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
         final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.createContext("/token", exchange -> {
             final byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", contentType);
+            if (contentType != null) {
+                exchange.getResponseHeaders().add("Content-Type", contentType);
+            }
             exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(bytes);
@@ -1384,6 +1386,14 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
         final String warning = rendered.stream().filter(m -> m.startsWith("Failed to process the OpenID")).findFirst().orElseThrow();
         assertEquals("Failed to process the OpenID Connect callback: The error response of the token endpoint is not a complete JSON"
                 + " document.", warning);
+    }
+
+    @Test
+    public void test_processCallback_aTokenAnswerWithoutAContentTypeSaysThereIsNone() throws IOException {
+        final List<String> rendered = loggedWhenTheTokenEndpointRefuses(200, null, "[1]");
+        final String warning = rendered.stream().filter(m -> m.startsWith("Failed to process the OpenID")).findFirst().orElseThrow();
+        assertEquals("Failed to process the OpenID Connect callback: the token endpoint answered HTTP 200 (Content-Type: none)"
+                + " with a body that could not be read as a JSON token response", warning);
     }
 
     @Test
