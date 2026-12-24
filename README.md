@@ -57,6 +57,7 @@ Then configure the client registered with the OpenID provider:
 | `oic.issuer` | the issuer identifier the ID token's `iss` claim has to equal; optional, see below. The administration screen has no field for it |
 | `oic.jwks.uri` | the provider's `jwks_uri`; setting it turns on back-channel logout, see below. Optional. The administration screen has no field for it |
 | `oic.pkce` | `false` turns PKCE off; any other value, and an absent key, leave it on. Optional, see below. The administration screen has no field for it |
+| `oic.email.verified.required` | `true` refuses a login whose ID token has no true `email_verified` claim; any other value, and an absent key, leave the claim unchecked. Optional, see below. The administration screen has no field for it |
 | `oic.scope` | the requested scopes, space-separated; the provider needs `openid` and Fess needs `email` |
 | `oic.redirect.url` | the redirect URI; `{oic.base.url}/sso/` is used when the key is absent |
 | `oic.base.url` | the Fess base URL the redirect URI is built from (default `http://localhost:8080`) |
@@ -97,7 +98,10 @@ Six things are worth knowing before the first login:
   characters, and the like) is refused as well, with a warning that names the character and its
   position and not the value; the zero-width non-joiner and joiner (`U+200C`, `U+200D`), which some
   scripts need to spell a word, are accepted. The user id is also what a document ACL has to
-  name for role-based search to match.
+  name for role-based search to match. Whether the provider has verified the address is not checked
+  by default. If its users can set or change their own address, set `oic.email.verified.required=true`:
+  only an ID token whose `email_verified` claim is `true` is then accepted, and one without the
+  claim is refused, so check first that the provider sends it. The setting is read for each login.
 * **Groups come from the `groups` claim, verbatim.** There is no directory lookup and no expansion
   of nested groups, so which groups arrive is entirely up to the provider's claim configuration; a
   provider that emits full paths sends `/parent/child`, which does not match a document tagged with
