@@ -1716,6 +1716,81 @@ public class OpenIdConnectAuthenticatorTest extends UnitFessTestCase {
     }
 
     // ===================================================================================
+    //                                                                     Verified email
+    //                                                                     ==============
+
+    /** Sets the key for the given steps only: the properties outlive the test, and the key would refuse the logins of the others. */
+    private void withEmailVerifiedRequired(final String value, final Runnable steps) {
+        ComponentUtil.getSystemProperties().setProperty(OpenIdConnectAuthenticator.OIC_EMAIL_VERIFIED_REQUIRED, value);
+        try {
+            steps.run();
+        } finally {
+            ComponentUtil.getSystemProperties().remove(OpenIdConnectAuthenticator.OIC_EMAIL_VERIFIED_REQUIRED);
+        }
+    }
+
+    private LoginCredential callbackWithEmailVerified(final String verified) {
+        return callbackWith(jwtOf("{\"email\":\"user@example.com\"" + (verified == null ? "" : ",\"email_verified\":" + verified) + "}"));
+    }
+
+    @Test
+    public void test_processCallback_doesNotCheckEmailVerifiedByDefault() {
+        // A provider may send false for accounts an administrator created, and those log in today.
+        assertNotNull(callbackWithEmailVerified("false"));
+        assertNotNull(callbackWithEmailVerified(null));
+    }
+
+    @Test
+    public void test_processCallback_doesNotCheckEmailVerifiedUnlessTheKeyIsTrue() {
+        for (final String off : new String[] { "false", "", "  ", "1", "yes" }) {
+            withEmailVerifiedRequired(off, () -> {
+                assertNotNull(callbackWithEmailVerified("false"), "'" + off + "'");
+                assertNotNull(callbackWithEmailVerified(null), "'" + off + "'");
+            });
+        }
+    }
+
+    @Test
+    public void test_processCallback_withEmailVerifiedRequired() {
+        for (final String on : new String[] { "true", "TRUE", " true " }) {
+            withEmailVerifiedRequired(on, () -> {
+                for (final String verified : new String[] { "true", "\"true\"" }) {
+                    assertNotNull(callbackWithEmailVerified(verified), on + verified);
+                }
+                for (final String unverified : new String[] { null, "false", "\"false\"", "null", "1", "[true]", "{\"a\":true}", "\"\"" }) {
+                    assertNull(callbackWithEmailVerified(unverified), on + unverified);
+                }
+            });
+        }
+    }
+
+    @Test
+    public void test_processCallback_readsEmailVerifiedRequiredForEachLogin() {
+        final OpenIdConnectAuthenticator running =
+                authenticatorReturning(tokenResponseWith(jwtOf("{\"email\":\"user@example.com\",\"email_verified\":false}")));
+        assertNotNull(running.processCallback(getMockRequest(), "the-code", NONCE, null));
+        withEmailVerifiedRequired("true", () -> assertNull(running.processCallback(getMockRequest(), "the-code", NONCE, null)));
+        assertNotNull(running.processCallback(getMockRequest(), "the-code", NONCE, null));
+    }
+
+    @Test
+    public void test_processCallback_withAnUnverifiedEmailWarnsOnceWithoutTheAddress() {
+        final String issuer = "https://issuer.example.com";
+        final OpenIdConnectAuthenticator running = authenticatorReturning(
+                tokenResponseWith(jwtOf("{\"iss\":\"" + issuer + "\",\"email\":\"user@example.com\",\"email_verified\":false}")), issuer);
+        final LogCapturingAppender appender = LogCapturingAppender.attach(OpenIdConnectAuthenticator.class.getName(), Level.WARN);
+        try {
+            withEmailVerifiedRequired("true", () -> assertNull(running.processCallback(getMockRequest(), "the-code", NONCE, null)));
+        } finally {
+            appender.detach();
+        }
+        final List<String> warnings = appender.warnings();
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).contains("oic.email.verified.required"), warnings.get(0));
+        assertFalse(warnings.get(0).contains("user@example.com"), warnings.get(0));
+    }
+
+    // ===================================================================================
     //                                                                              Nonce
     //                                                                              =====
 

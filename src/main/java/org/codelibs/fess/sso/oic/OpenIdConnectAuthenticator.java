@@ -177,6 +177,12 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
      */
     protected static final String OIC_PKCE = "oic.pkce";
 
+    /**
+     * Configuration key that, when set to {@code true}, refuses a login whose ID token does not say that the provider
+     * has verified the address in its {@code email} claim. Any other value, and an absent key, leave the claim unchecked.
+     */
+    protected static final String OIC_EMAIL_VERIFIED_REQUIRED = "oic.email.verified.required";
+
     /** The number of random bytes of a code verifier; the 43 characters they encode to are the minimum RFC 7636 allows. */
     protected static final int CODE_VERIFIER_BYTES = 32;
 
@@ -501,6 +507,28 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
     }
 
     /**
+     * Tells whether a login needs an ID token whose {@code email_verified} claim is true. It does only if
+     * {@code oic.email.verified.required} is set to {@code true}.
+     *
+     * @return true only if the claim is required
+     */
+    protected boolean isOicEmailVerifiedRequired() {
+        return "true".equalsIgnoreCase(ComponentUtil.getFessConfig().getSystemProperty(OIC_EMAIL_VERIFIED_REQUIRED, "false").trim());
+    }
+
+    /**
+     * Tells whether the ID token says that the provider has verified the email address. OpenID Connect Core 5.1 makes
+     * the claim a boolean; the string {@code true}, which some providers send, is taken as well.
+     *
+     * @param claims the claim set of the ID token
+     * @return true if the {@code email_verified} claim is true
+     */
+    protected static boolean isEmailVerified(final Map<String, Object> claims) {
+        final Object verified = claims.get("email_verified");
+        return Boolean.TRUE.equals(verified) || "true".equals(verified);
+    }
+
+    /**
      * Decodes a Base64 string to bytes.
      *
      * @param base64String the Base64 string to decode
@@ -595,6 +623,11 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
                 // the session has to be refused here rather than created and left unusable.
                 logger.warn("The ID token has no email claim that is a string, which is the user id. Check that {} requests it.",
                         OIC_SCOPE);
+                return null;
+            }
+            if (isOicEmailVerifiedRequired() && !isEmailVerified(attributes)) {
+                logger.warn("The email_verified claim of the ID token is absent or not true, and {} is true, so the login is refused.",
+                        OIC_EMAIL_VERIFIED_REQUIRED);
                 return null;
             }
             final String unusable = describeControlCharacter(credential.getUserId());
