@@ -1149,6 +1149,16 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
     }
 
     /**
+     * Gets the session timeout of this server, which {@code tomcat.sessionTimeout} sets.
+     *
+     * @param request the request
+     * @return the timeout in minutes, zero or less if sessions never expire
+     */
+    protected int getSessionTimeoutMinutes(final HttpServletRequest request) {
+        return request.getServletContext().getSessionTimeout();
+    }
+
+    /**
      * Answers an OpenID Connect Back-Channel Logout 1.0 request: records that the login the token names has ended at
      * the provider, so that every node ends the session when it next looks at it.
      *
@@ -1179,7 +1189,7 @@ public class OpenIdConnectAuthenticator implements SsoAuthenticator {
                 // the sessions opened after this time are not among them.
                 final String key = token.sessionId() != null ? LogoutRevocationStore.sessionKey(token.issuer(), token.sessionId())
                         : LogoutRevocationStore.subjectKey(token.issuer(), token.subject());
-                revocationStore.revoke(key, now);
+                revocationStore.revoke(key, now, LogoutRevocationStore.revocationTtlMillis(getSessionTimeoutMinutes(request)));
                 revocationCache.put(key, new long[] { now, now });
             } catch (final RuntimeException e) {
                 // The provider may send the token again, and has to be able to.

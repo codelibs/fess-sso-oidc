@@ -195,7 +195,9 @@ session and not every session of the user. The ID token has to carry the same `s
   `FESS_SESSION_STORE=opensearch` alike. The node that received the request ends the session at once; another node
   looks at most every 30 seconds, so a session ends there within 30 seconds of the request that follows. The session ends the
   way a SAML session ends at its `SessionNotOnOrAfter`: locally, with no logout sent back to the provider, and recorded with
-  the other ended sessions in the audit log by Fess versions that record them.
+  the other ended sessions in the audit log by Fess versions that record them. The record is kept for 24 hours, or an
+  hour longer than `tomcat.sessionTimeout` when that is longer. The timeout is the one of the node that receives the
+  logout request, so the nodes should use the same value.
 * **What is ended.** With `sid` in the token, the login that has that `sid`. With `sub` only, every login of that subject
   opened before the request. A login made before this plugin version, or whose ID token had no `sid` when a `sid`
   was sent, cannot be found and is not ended.
