@@ -64,10 +64,14 @@ public class LogoutRevocationStore {
     protected static final String TYPE_USED_TOKEN = "oic_logout_token";
 
     /**
-     * How long a revocation is kept. A session that is active meets it within the interval at which the revocations are
-     * looked up, and an idle one is over after the idle timeout of the container, so a day is far beyond both.
+     * How long a revocation is kept at least. A session that is active meets it within the interval at which the
+     * revocations are looked up, and an idle one is over after the session timeout. A longer session timeout needs a
+     * longer life, see {@link #revocationTtlMillis(int)}.
      */
     protected static final long REVOCATION_TTL_MILLIS = 24 * 60 * 60 * 1000L;
+
+    /** How long a revocation is kept when sessions never expire. */
+    protected static final long UNLIMITED_SESSION_REVOCATION_TTL_MILLIS = 365 * REVOCATION_TTL_MILLIS;
 
     /**
      * How long a used token is kept: beyond the time a token is accepted at all
@@ -128,6 +132,20 @@ public class LogoutRevocationStore {
     }
 
     /**
+     * Gets how long a revocation has to be kept so that it outlives an idle session.
+     *
+     * @param sessionTimeoutMinutes the session timeout in minutes, zero or less if sessions never expire
+     * @return the lifetime in milliseconds
+     */
+    public static long revocationTtlMillis(final int sessionTimeoutMinutes) {
+        if (sessionTimeoutMinutes <= 0) {
+            return UNLIMITED_SESSION_REVOCATION_TTL_MILLIS;
+        }
+        // an hour on top, for the clocks of the nodes and the last lookup of a session
+        return Math.max(REVOCATION_TTL_MILLIS, (sessionTimeoutMinutes + 60L) * 60 * 1000L);
+    }
+
+    /**
      * Remembers a logout token as used.
      *
      * @param key the key of the token
@@ -167,12 +185,13 @@ public class LogoutRevocationStore {
      *
      * @param key the key of the session or of the subject
      * @param now the time of the logout in milliseconds
+     * @param ttl how long to keep the record, in milliseconds
      */
-    public void revoke(final String key, final long now) {
+    public void revoke(final String key, final long now, final long ttl) {
         ComponentUtil.getSearchEngineClient()
                 .prepareIndex(getIndexName())
                 .setId(key)
-                .setSource(document(TYPE_REVOCATION, now, REVOCATION_TTL_MILLIS))
+                .setSource(document(TYPE_REVOCATION, now, ttl))
                 .execute()
                 .actionGet(ComponentUtil.getFessConfig().getIndexIndexTimeout());
         if (logger.isDebugEnabled()) {

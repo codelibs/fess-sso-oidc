@@ -27,6 +27,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.core.LogEvent;
 import org.codelibs.core.io.FileUtil;
@@ -62,6 +64,8 @@ public class OpenIdConnectBackchannelLogoutTest extends UnitFessTestCase {
     private final AtomicLong clock = new AtomicLong(START);
 
     private final AtomicInteger jwksFetches = new AtomicInteger();
+
+    private int sessionTimeout = 30;
 
     private String jwksUri = "https://idp.example.com/jwks";
 
@@ -107,6 +111,11 @@ public class OpenIdConnectBackchannelLogoutTest extends UnitFessTestCase {
         }
 
         @Override
+        protected int getSessionTimeoutMinutes(final HttpServletRequest request) {
+            return sessionTimeout;
+        }
+
+        @Override
         protected long currentTimeMillis() {
             return clock.get();
         }
@@ -136,6 +145,8 @@ public class OpenIdConnectBackchannelLogoutTest extends UnitFessTestCase {
 
         final Map<String, Long> revocations = new HashMap<>();
 
+        final Map<String, Long> ttls = new HashMap<>();
+
         final Set<String> usedTokens = new HashSet<>();
 
         final AtomicInteger lookups = new AtomicInteger();
@@ -154,9 +165,10 @@ public class OpenIdConnectBackchannelLogoutTest extends UnitFessTestCase {
         }
 
         @Override
-        public void revoke(final String key, final long now) {
+        public void revoke(final String key, final long now, final long ttl) {
             check();
             revocations.put(key, now);
+            ttls.put(key, ttl);
         }
 
         @Override
@@ -207,6 +219,22 @@ public class OpenIdConnectBackchannelLogoutTest extends UnitFessTestCase {
 
         assertEquals(200, status(response));
         assertEquals("no-store", cacheControl(response));
+    }
+
+    @Test
+    public void test_theRecordOfALogoutOutlivesAnIdleSession() {
+        final long day = 24 * 60 * 60 * 1000L;
+        // minutes of the session timeout, expected lifetime of the record
+        final long[][] cases = { { 30, day }, { 1380, day }, { 1381, 1441 * 60 * 1000L }, { 2880, (2880 + 60) * 60 * 1000L },
+                { 0, 365 * day }, { -1, 365 * day } };
+        for (final long[] c : cases) {
+            sessionTimeout = (int) c[0];
+            store.ttls.clear();
+
+            assertEquals(200, status(node().receive("POST", logoutToken("sid-" + c[0], "user-1"))));
+
+            assertEquals(List.of(c[1]), List.copyOf(store.ttls.values()));
+        }
     }
 
     @Test
